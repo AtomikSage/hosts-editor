@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Hosts Editor</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',system-ui,sans-serif; }
+  body { min-height:100vh; background: radial-gradient(1200px 600px at 20% 10%, #1b2a4a 0%, #0d1117 55%); color:#e6edf3; padding:24px; display:flex; justify-content:center; }
+  .wrap { width:100%; max-width:900px; }
+  .card { background:rgba(22,27,34,.92); border:1px solid #30363d; border-radius:16px; padding:28px; box-shadow:0 20px 60px rgba(0,0,0,.5); backdrop-filter:blur(8px); margin-bottom:16px; overflow:hidden; }
+  h1 { font-size:22px; color:#79c0ff; margin-bottom:4px; }
+  h2 { font-size:16px; color:#79c0ff; margin-bottom:12px; }
+  .sub { color:#8b949e; font-size:13px; margin-bottom:20px; }
+  .warn { color:#f85149; font-size:13px; margin-bottom:14px; padding:10px 12px; background:rgba(248,81,73,.1); border:1px solid rgba(248,81,73,.35); border-radius:8px; display:none; }
+  input[type=text] { padding:9px 12px; background:#0d1117; border:1px solid #30363d; border-radius:8px; color:#e6edf3; font-size:14px; font-family:Consolas,monospace; }
+  input[type=text]:focus { outline:none; border-color:#388bfd; }
+  button.go { padding:10px 20px; border:none; border-radius:10px; font-size:14px; font-weight:600; cursor:pointer; color:#fff; background:linear-gradient(135deg,#1f6feb,#388bfd); margin-right:8px; }
+  button.go:hover { background:linear-gradient(135deg,#388bfd,#58a6ff); }
+  button.ghost { padding:10px 16px; background:#21262d; border:1px solid #30363d; border-radius:10px; color:#c9d1d9; font-size:14px; cursor:pointer; margin-right:8px; }
+  button.ghost:hover { background:#30363d; }
+  .msg { font-size:13.5px; margin-top:10px; min-height:18px; }
+  .msg.ok { color:#3fb950; } .msg.err { color:#f85149; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; table-layout:fixed; }
+  th { text-align:left; color:#8b949e; font-weight:600; font-size:11.5px; text-transform:uppercase; letter-spacing:.5px; padding:8px 6px; border-bottom:1px solid #30363d; }
+  th:nth-child(1) { width:22%; } th:nth-child(2) { width:26%; } th:nth-child(4) { width:70px; } th:nth-child(5) { width:150px; }
+  td { padding:7px 6px; border-bottom:1px solid #21262d; font-family:Consolas,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  tr:hover td { background:rgba(31,111,235,.06); }
+  td button { padding:4px 10px; font-size:12.5px; background:#21262d; border:1px solid #30363d; color:#c9d1d9; border-radius:7px; cursor:pointer; margin-right:4px; font-family:'Segoe UI',sans-serif; }
+  td button:hover { border-color:#58a6ff; color:#fff; }
+  .on { color:#3fb950; } .off { color:#8b949e; text-decoration:line-through; }
+  .row-add { display:flex; gap:8px; margin:12px 0; }
+  .row-add input { flex:1; }
+  .profiles { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .prof { padding:7px 14px; background:rgba(31,111,235,.15); border:1px solid #388bfd; border-radius:999px; color:#79c0ff; font-size:13px; cursor:pointer; }
+  .prof:hover { background:rgba(31,111,235,.3); }
+  .empty { color:#8b949e; text-align:center; padding:18px; }
+</style></head><body>
+<div class="wrap">
+<div class="card">
+  <h1>Hosts Editor</h1>
+  <div class="sub">C:\Windows\System32\drivers\etc\hosts · бэкап перед каждой записью · всё локально (127.0.0.1)</div>
+  <div class="warn" id="warn">⚠ Запущено без прав администратора — изменения не сохранятся. Закройте и запустите от имени администратора.</div>
+  <div class="row-add">
+    <input type="text" id="ip" placeholder="IP (127.0.0.1)">
+    <input type="text" id="host" placeholder="Имя хоста (example.local)">
+    <input type="text" id="comment" placeholder="Комментарий (необязательно)">
+    <button class="go" onclick="add()">Добавить</button>
+  </div>
+  <button class="ghost" onclick="flushDns()">Очистить кэш DNS</button>
+  <button class="ghost" onclick="restore()">Восстановить бэкап</button>
+  <div class="msg" id="msg"></div>
+</div>
+<div class="card">
+  <h2>Профили</h2>
+  <div class="row-add">
+    <input type="text" id="profname" placeholder="Имя профиля (дом, работа...)">
+    <button class="go" onclick="saveProfile()">Сохранить текущий</button>
+  </div>
+  <div class="profiles" id="profiles"></div>
+</div>
+<div class="card" id="out"><div class="empty">Загружаю...</div></div>
+</div>
+<script>
+let STATE = {entries: [], admin: false, profiles: []};
+async function refresh(){
+  STATE = await (await fetch('/api/state')).json();
+  if(!STATE.admin){ document.getElementById('warn').style.display = 'block'; }
+  render(); renderProfiles();
+}
+function render(){
+  const box = document.getElementById('out');
+  if(!STATE.entries.length){ box.innerHTML = '<div class="empty">Файл hosts пуст</div>'; return; }
+  box.innerHTML = '<table><tr><th>IP</th><th>Хост</th><th>Комментарий</th><th>Статус</th><th></th></tr>' +
+    STATE.entries.map((e, i) => `<tr><td class="${e.enabled?'on':'off'}">${e.ip}</td>` +
+      `<td class="${e.enabled?'on':'off'}">${esc(e.host)}</td><td>${esc(e.comment)}</td>` +
+      `<td class="${e.enabled?'on':'off'}">${e.enabled?'активна':'выкл'}</td>` +
+      `<td><button onclick="toggle(${i})">${e.enabled?'Выкл':'Вкл'}</button>` +
+      `<button onclick="del(${i})">Удалить</button></td></tr>`).join('') + '</table>';
+}
+function renderProfiles(){
+  const box = document.getElementById('profiles');
+  box.innerHTML = STATE.profiles.length
+    ? STATE.profiles.map(p => `<span class="prof" onclick="applyProfile('${esc(p)}')" title="Применить">${esc(p)}</span>`).join('')
+    : '<span style="color:#8b949e;font-size:13px">Профилей нет — сохраните текущий hosts как профиль</span>';
+}
+function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+function say(ok, text){ const m = document.getElementById('msg'); m.textContent = text; m.className = 'msg ' + (ok ? 'ok' : 'err'); }
+async function api(path, body){
+  return await (await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})})).json();
+}
+async function add(){
+  const r = await api('/api/add', {ip: ip.value.trim(), host: host.value.trim(), comment: comment.value.trim()});
+  say(r.ok, r.message); if(r.ok){ ip.value=''; host.value=''; comment.value=''; refresh(); }
+}
+async function toggle(i){ const r = await api('/api/toggle', {index: i}); say(r.ok, r.message); refresh(); }
+async function del(i){ const r = await api('/api/delete', {index: i}); say(r.ok, r.message); refresh(); }
+async function flushDns(){ const r = await api('/api/flushdns'); say(r.ok, r.message); }
+async function restore(){ const r = await api('/api/restore'); say(r.ok, r.message); refresh(); }
+async function saveProfile(){
+  const name = document.getElementById('profname').value.trim();
+  if(!name){ say(false, 'Введите имя профиля'); return; }
+  const r = await api('/api/profile/save', {name}); say(r.ok, r.message); refresh();
+}
+async function applyProfile(name){ const r = await api('/api/profile/apply', {name}); say(r.ok, r.message); refresh(); }
+refresh();
+setInterval(()=>fetch('/api/heartbeat'), 3000);
+</script></body></html>

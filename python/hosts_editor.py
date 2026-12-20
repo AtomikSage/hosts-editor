@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 Hosts Editor — удобный редактор файла hosts: записи, профили, бэкапы, flush DNS.
 Веб-интерфейс: http://localhost:5022
@@ -362,7 +362,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     hide_console()
-    webbrowser.open(f"http://localhost:{PORT}")
+    if not os.environ.get("EMBEDDED"):
+        webbrowser.open(f"http://localhost:{PORT}")
 
     def watchdog():
         while True:
